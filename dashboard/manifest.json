@@ -1,0 +1,7 @@
+{
+  "name": "session-summary",
+  "label": "Session Summary",
+  "description": "Summaries of a chat, in a pane beside the file tree: a headline, what happened, what is still open, the files it touched, and a link on every bullet that jumps the transcript to the message it came from. Also a summary card when a session row is hovered.",
+  "version": "1.0.0",
+  "api": "plugin_api.py"
+}
