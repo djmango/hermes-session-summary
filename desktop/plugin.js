@@ -120,6 +120,56 @@ const $model = atom({ provider: '', name: '' })
 // who would rather not have it turns it off in the pane, and the choice persists.
 const $hoverCards = atom(true)
 
+// The plugin's own route handle, kept for the sidebar decoration. A row's `render`
+// props carry only a session id, no ctx, and a per-render handle is not the same
+// object the pane uses, so this is set once in `register()`.
+let REST = null
+
+// What the sidebar card has already fetched, keyed by session id. A row's own ctx
+// is not the pane's: its rest handle answers nothing, so the fetch happens
+// through the plugin's handle and the answer is parked here for the row to draw.
+const HOVER_CACHE = new Map()
+const HOVER_LISTENERS = new Set()
+
+function hoverState(sessionId) {
+  return HOVER_CACHE.get(sessionId) || null
+}
+
+function askHover(sessionId) {
+  if (!sessionId || HOVER_CACHE.has(sessionId) || !REST) {
+    return
+  }
+
+  // Marked before the call so two rows for one chat cannot both ask.
+  HOVER_CACHE.set(sessionId, { headline: '', open: [], state: 'loading' })
+
+  for (const notify of HOVER_LISTENERS) {
+    notify()
+  }
+
+  // No `auto`: a hover reads what is stored, it does not spend a model call.
+  const url = `/api/plugins/${ID}/summary?session_id=${encodeURIComponent(sessionId)}`
+  const bridge = (typeof window !== 'undefined' && window.hermesDesktop && window.hermesDesktop.api)
+    ? window.hermesDesktop.api({ path: url, timeoutMs: READ_TIMEOUT_MS })
+    : REST(`/summary?session_id=${encodeURIComponent(sessionId)}`, { timeoutMs: READ_TIMEOUT_MS })
+
+  Promise.resolve(bridge)
+    .then((answer) => {
+      const summary = answer && answer.summary ? answer.summary : null
+      HOVER_CACHE.set(sessionId, {
+        headline: summary ? String(summary.headline || '').trim() : '',
+        open: summary && Array.isArray(summary.open) ? summary.open.slice(0, 3) : [],
+        state: 'done'
+      })
+    })
+    .catch(() => HOVER_CACHE.set(sessionId, { headline: '', open: [], state: 'failed' }))
+    .then(() => {
+      for (const notify of HOVER_LISTENERS) {
+        notify()
+      }
+    })
+}
+
 function readChoice(storage) {
   const raw = storage.get('model', null)
 
@@ -582,7 +632,7 @@ function ModelMenu(props) {
 /**
  * A model name in a 7rem trigger.
  *
- * Portable model names differ at the end (`vendor/model-v2-large` against
+ * Model names differ at the end (`vendor/model-v2-large` against
  * `vendor/model-v2-small`), and every row shares the leading vendor, so the label
  * keeps the trailing segments that tell them apart.
  */
@@ -812,7 +862,7 @@ function SummaryPane(props) {
 
   // The trigger's own words. The app's menu fetches the real catalog and marks
   // the current row, so this only has to name what is in use; an empty pick is
-  // this install's default, which needs no name to be honest.
+  // the house default, which is a real model with a real name.
   const pickedRow = useMemo(() => {
     if (!picked.provider && !picked.name) {
       return NO_CHOICE
@@ -1154,54 +1204,46 @@ function SummaryPane(props) {
  * all rather than a card saying it has none: on hover, silence is the honest state.
  */
 function HoverCard(props) {
-  const ctx = props.ctx
   const sessionId = props.sessionId
-  const [seen, setSeen] = useState(false)
-  const [data, setData] = useState(null)
+  const [, bump] = useState(0)
+  const state = hoverState(sessionId)
 
-  // Ask only when the row is first hovered. Every row in the list mounts one of
-  // these, so a fetch on mount would spend one request per row on screen.
-  const ask = useCallback(() => {
-    if (seen || !sessionId) {
-      return
-    }
-
-    setSeen(true)
-    ctx.rest(`/summary?session_id=${encodeURIComponent(sessionId)}`, { timeoutMs: READ_TIMEOUT_MS })
-      .then((answer) => setData(answer && answer.summary ? answer : { summary: null }))
-      .catch(() => setData({ summary: null }))
-  }, [ctx, seen, sessionId])
-
-  // A harness renders this outside a real row, so it makes the same request the
-  // row's hover would make.
+  // The plugin's cache notifies every row at once; a row redraws only when its own
+  // answer lands, which is cheap at thirty rows because most have none.
   useEffect(() => {
-    if (props.prime === true) {
-      ask()
+    const notify = () => bump((was) => was + 1)
+    HOVER_LISTENERS.add(notify)
+
+    return () => {
+      HOVER_LISTENERS.delete(notify)
     }
-  }, [ask, props.prime])
+  }, [])
 
-  const summary = data && data.summary ? data.summary : null
-  const open = (summary && Array.isArray(summary.open)) ? summary.open.slice(0, 3) : []
-  const headline = summary ? String(summary.headline || '').trim() : ''
+  const ask = useCallback(() => {
+    askHover(sessionId)
+  }, [sessionId])
 
-  if (!seen) {
-    // An invisible full-row cover is what catches the hover: the slot itself is a
-    // zero-size inline span inside the row's flex line.
+  if (!state) {
+    // The row's own area is the hover target. A zero-size span inside a flex line
+    // has no hit box, so this takes the space the row has.
     return jsx('span', {
+      'aria-hidden': true,
       'data-summary-hover': 'probe',
-      onMouseEnter: ask,
       onFocus: ask,
-      style: { height: '100%', inset: 0, position: 'absolute', width: '100%' }
+      onMouseEnter: ask,
+      onMouseOver: ask,
+      onPointerEnter: ask,
+      style: { alignSelf: 'stretch', display: 'block', flex: '1 1 0', height: '1.375rem', minWidth: 0 }
     })
   }
 
-  if (!headline) {
+  if (!state.headline) {
     return null
   }
 
   const rows = []
 
-  for (const [at, text] of open.entries()) {
+  for (const [at, text] of state.open.entries()) {
     rows.push(jsxs('div', {
       style: { display: 'flex', gap: '0.25rem', minWidth: 0 },
       children: [
@@ -1213,11 +1255,10 @@ function HoverCard(props) {
           children: String(text),
           style: {
             color: T.body,
+            display: '-webkit-box',
             fontSize: '0.6875rem',
             lineHeight: 1.35,
-            // Two lines each: enough to say the thing, never a paragraph.
             overflow: 'hidden',
-            display: '-webkit-box',
             WebkitBoxOrient: 'vertical',
             WebkitLineClamp: 2
           }
@@ -1228,43 +1269,31 @@ function HoverCard(props) {
 
   return jsx('span', {
     'data-summary-hover': 'card',
-    // NOT `display: contents`: the card is absolutely positioned, and a contents
-    // box generates no containing block, so the card escaped to the page and
-    // stretched its full height. A zero-width anchor inside the row keeps the
-    // positioning local to the row while costing the row's flex line nothing.
     style: { display: 'block', height: 0, position: 'static', width: 0 },
     children: jsxs('div', {
       'data-summary-hover-card': '1',
-      // Revealed by the ROW's hover, not this node's: moving toward the card
-      // crosses the row's padding, and a card that vanished on that crossing
-      // would be unreachable.
       className: 'summary-hover-card',
       style: {
         background: 'var(--ui-surface-primary, var(--background))',
         border: `1px solid ${T.border}`,
         borderRadius: '0.5rem',
+        boxSizing: 'border-box',
         boxShadow: '0 10px 28px rgba(0,0,0,0.18)',
         display: 'flex',
         flexDirection: 'column',
         gap: '0.25rem',
-        // The row is the containing block (it carries `relative`), so both edges
-        // are insets from the row itself and the width fills the column.
         left: '0.5rem',
-        boxSizing: 'border-box',
         padding: '0.5rem 0.55rem',
         pointerEvents: 'none',
         position: 'absolute',
         right: '0.5rem',
-        // The wrapper is a zero-height anchor, so `100%` is 0: the card would sit
-        // at the row's top with the row's full height over it. Offset from the
-        // ROW's own height instead, which is 28px and known.
         top: '1.875rem',
         width: '15.5rem',
         zIndex: 40
       },
       children: [
         jsx('span', {
-          children: headline,
+          children: state.headline,
           style: {
             color: T.text,
             fontSize: '0.75rem',
@@ -1273,7 +1302,7 @@ function HoverCard(props) {
             textWrap: 'pretty'
           }
         }, 'headline'),
-        open.length === 0
+        rows.length === 0
           ? null
           : jsxs('div', {
             style: { display: 'flex', flexDirection: 'column', gap: '0.125rem', paddingTop: '0.125rem' },
@@ -1361,6 +1390,7 @@ export default {
     const stored = readChoice(ctx.storage)
 
     $model.set(stored)
+    REST = ctx.rest
     // ON unless the reader has turned it off. `!== false` reads a missing key as
     // the default instead of as an opt-out.
     $hoverCards.set(ctx.storage.get('hoverCards', true) !== false)
