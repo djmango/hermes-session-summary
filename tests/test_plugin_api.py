@@ -3,7 +3,7 @@
 Run on the node with the dashboard's interpreter:
 
     HERMES_HOME=/tmp/summary-home /var/lib/hermes/venv/bin/python -m pytest \
-        /home/skg/hermes/plugins/session-summary/tests -q
+        python -m pytest tests -q
 
 Two kinds of test live here and they answer different questions:
 
@@ -64,10 +64,10 @@ def message(row_id, role, content, at=1_700_000_000.0, tool_name=None):
 CHAT = [
     message(1, "user", "Set up the deploy job for the summary pane."),
     message(2, "assistant", "Reading the existing deploy unit first."),
-    message(3, "tool", json.dumps({"command": "ls /home/skg/hermes/nixos"}), tool_name="terminal"),
+    message(3, "tool", json.dumps({"command": "ls /srv/app/deploy"}), tool_name="terminal"),
     message(4, "user", "Also make sure it restarts on failure."),
     message(5, "assistant", "Added Restart=always to the unit."),
-    message(6, "tool", json.dumps({"output": "wrote /home/skg/hermes/nixos/summary.nix"}),
+    message(6, "tool", json.dumps({"output": "wrote /srv/app/deploy/summary.conf"}),
             tool_name="terminal"),
     message(7, "user", "Great. Now summarise."),
 ]
@@ -77,7 +77,7 @@ def test_turns_start_at_a_human_prompt_and_keep_tool_refs(api):
     turns = api._turns(CHAT)
     assert [turn["row_id"] for turn in turns] == [1, 4, 7]
     assert turns[0]["said"][0]["row_id"] == 2
-    assert "/home/skg/hermes/nixos" in turns[0]["files"]
+    assert "/srv/app/deploy" in turns[0]["files"]
     assert any(item.startswith("$ ") for item in turns[0]["files"])
 
 
@@ -106,13 +106,13 @@ def test_budget_keeps_the_first_and_last_turns_and_says_what_it_dropped(api):
 def test_invented_refs_are_dropped_and_real_ones_survive(api):
     known = api._collect_known(CHAT)
     assert 1 in known["row_ids"]
-    assert "/home/skg/hermes/nixos" in known["paths"]
+    assert "/srv/app/deploy" in known["paths"]
 
     refs = api._clean_refs(
         [
             {"kind": "message", "id": 1},
             {"kind": "message", "id": 999},
-            {"kind": "file", "path": "/home/skg/hermes/nixos/summary.nix"},
+            {"kind": "file", "path": "/srv/app/deploy/summary.conf"},
             {"kind": "file", "path": "/made/up"},
             {"kind": "message", "id": 1},
             "junk",
@@ -120,7 +120,7 @@ def test_invented_refs_are_dropped_and_real_ones_survive(api):
         known,
     )
     assert {"kind": "message", "id": 1, "row_id": 1} in refs
-    assert {"kind": "file", "path": "/home/skg/hermes/nixos/summary.nix", "row_id": 6} in refs
+    assert {"kind": "file", "path": "/srv/app/deploy/summary.conf", "row_id": 6} in refs
     assert {"kind": "message", "id": 999, "row_id": 999} not in refs
     assert not any(ref.get("path") == "/made/up" for ref in refs)
     assert refs.count({"kind": "message", "id": 1, "row_id": 1}) == 1
@@ -129,13 +129,13 @@ def test_invented_refs_are_dropped_and_real_ones_survive(api):
 def test_a_file_ref_carries_the_row_that_wrote_it(api):
     """Every clickable ref must address a row, or the click has nowhere to go."""
     known = api._collect_known(CHAT)
-    refs = api._clean_refs([{"kind": "file", "path": "/home/skg/hermes/nixos"}], known)
+    refs = api._clean_refs([{"kind": "file", "path": "/srv/app/deploy"}], known)
     assert refs and refs[0]["row_id"] == 3
 
     answer = {
         "headline": "h",
-        "bullets": [{"text": "b", "refs": [{"kind": "file", "path": "/home/skg/hermes/nixos"}]}],
-        "files": [{"path": "/home/skg/hermes/nixos", "note": "unit dir"}],
+        "bullets": [{"text": "b", "refs": [{"kind": "file", "path": "/srv/app/deploy"}]}],
+        "files": [{"path": "/srv/app/deploy", "note": "unit dir"}],
     }
     out = api._normalise(answer, CHAT)
     assert out["bullets"][0]["refs"][0]["row_id"] == 3
@@ -151,14 +151,14 @@ def test_normalise_caps_the_sections_and_keeps_order(api):
             {"text": "Added Restart=always.", "refs": [{"kind": "message", "id": 5}]},
         ],
         "open": ["Confirm the pane survives a reload."],
-        "files": [{"path": "/home/skg/hermes/nixos/summary.nix", "note": "new unit"}],
+        "files": [{"path": "/srv/app/deploy/summary.conf", "note": "new unit"}],
     }
     out = api._normalise(answer, CHAT)
     assert out["headline"].startswith("Deployed")
     assert [bullet["text"] for bullet in out["bullets"]] == [
         "Read the deploy unit.", "Added Restart=always."]
     assert out["open"] == ["Confirm the pane survives a reload."]
-    assert out["files"][0]["refs"][0]["path"] == "/home/skg/hermes/nixos/summary.nix"
+    assert out["files"][0]["refs"][0]["path"] == "/srv/app/deploy/summary.conf"
 
 
 def test_a_fenced_answer_is_accepted_and_a_chatty_one_refused(api):
@@ -368,14 +368,14 @@ def test_build_uses_the_model_answer_and_records_the_fingerprint(api, monkeypatc
         }
 
     monkeypatch.setattr(api, "_llm_json", fake_llm)
-    document = api._build("s1", None, "galatea", "deepseek-v4.1-flash-1017-uncensored", True)
+    document = api._build("s1", None, "openrouter", "vendor/model", True)
 
     assert document["source"] == "model"
     assert document["headline"] == "Deployed the summary pane."
     assert document["bullets"][0]["refs"] == [{"kind": "message", "id": 5, "row_id": 5}]
     assert document["fingerprint"] == {"count": 7, "last_row_id": 7, "last_write": 1_700_000_007.0}
     assert document["turns"] == {"total": 3, "kept": 3, "dropped": 0}
-    assert seen["model"] == "deepseek-v4.1-flash-1017-uncensored"
+    assert seen["model"] == "vendor/model"
     assert "[1] asked:" in seen["prompt"]
     assert api._read_stored("s1")["headline"] == "Deployed the summary pane."
 
@@ -397,7 +397,7 @@ def test_a_provider_failure_still_answers_with_the_extractive_shape(api, monkeyp
         raise RuntimeError("credential pool exhausted")
 
     monkeypatch.setattr(api, "_llm_json", boom)
-    document = api._build("s1", None, "galatea", "m", True)
+    document = api._build("s1", None, "openrouter", "vendor/model", True)
     assert document["source"] == "extractive"
     assert "credential pool exhausted" in document["failure"]
     assert document["bullets"]
@@ -420,7 +420,7 @@ def test_model_off_is_an_extractive_answer_with_no_call(api, monkeypatch):
         raise AssertionError("the model must not be called when it is off")
 
     monkeypatch.setattr(api, "_llm_json", unreachable)
-    document = api._build("s1", None, "galatea", "m", False)
+    document = api._build("s1", None, "openrouter", "vendor/model", False)
     assert document["source"] == "extractive"
     assert document["model"] == {"provider": "", "name": ""}
 

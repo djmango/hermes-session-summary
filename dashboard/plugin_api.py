@@ -868,7 +868,7 @@ async def write_summary(body: WriteRequest) -> dict[str, Any]:
     """Write a summary now, and wait for it. This is the Rebuild button.
 
     ``provider``/``model`` arrive from the pane's own setting, so a rebuild uses
-    the model the reader chose. An empty pair means the house default.
+    the model the reader chose. An empty pair means this install's default.
     """
     provider_name, model_name = _settings(body.provider, body.model)
     fingerprint, title = await _fingerprint_for(body.session_id, body.profile)

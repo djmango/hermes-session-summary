@@ -20,7 +20,7 @@ it came from.
 │   Confirm the pane follows a tab switch.                │
 │                                                        │
 │ FILES TOUCHED                                          │
-│   nixos/summary.nix                                    │
+│   deploy/summary.conf                                    │
 │   new unit                                             │
 │                                                        │
 │ Read 48 of 60 turns. The rest is in the chat.           │
@@ -55,8 +55,8 @@ failed model call still answers, from the transcript, marked `extractive`.
 
 ## Choosing the model
 
-The header chip names the model and opens a picker. The default is the house
-model: whatever this install is configured to use, and a pick is stored in
+The header chip names the model and opens a picker. The default is this install's own
+model, and a pick is stored in
 this plugin's own storage, not in the app's config. **Rebuild** writes a summary
 now with that model and waits for it.
 

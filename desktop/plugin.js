@@ -582,9 +582,9 @@ function ModelMenu(props) {
 /**
  * A model name in a 7rem trigger.
  *
- * Names in the house catalog differ at the end (`deepseek-v4.1-flash-1017-uncensored`
- * against `deepseek-v4.1-flash`), and every row shares the leading family, so the
- * label keeps the trailing segments that tell them apart.
+ * Portable model names differ at the end (`vendor/model-v2-large` against
+ * `vendor/model-v2-small`), and every row shares the leading vendor, so the label
+ * keeps the trailing segments that tell them apart.
  */
 function shortName(name) {
   const text = String(name || '').trim()
@@ -593,11 +593,9 @@ function shortName(name) {
     return text
   }
 
-  // House names differ at the END (`deepseek-v4.1-flash-1017-uncensored`
-  // against `...-flash`), and the leading family is shared by every row. So the
-  // label keeps the trailing segments that distinguish them, not the head that
-  // repeats: `1017-uncensored` says which model this is, `deepseek-v4...` does
-  // not.
+  // Names differ at the END (`vendor/model-v2-large` against `vendor/model-v2`),
+  // and the leading vendor is shared by every row. So the label keeps the trailing
+  // segments that distinguish them, not the head that repeats.
   const parts = text.split(/[-/]/)
   let tail = parts[parts.length - 1]
 
@@ -814,7 +812,7 @@ function SummaryPane(props) {
 
   // The trigger's own words. The app's menu fetches the real catalog and marks
   // the current row, so this only has to name what is in use; an empty pick is
-  // the house default, which is a real model with a real name.
+  // this install's default, which needs no name to be honest.
   const pickedRow = useMemo(() => {
     if (!picked.provider && !picked.name) {
       return NO_CHOICE
