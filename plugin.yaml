@@ -1,0 +1,15 @@
+name: session-summary
+label: Session Summary
+version: 1.0.0
+description: A summary of the chat you are in, in a pane beside the file tree. A headline, what happened as bullets, what is still open, the files it touched, and a clickable reference on every bullet that jumps the transcript to the message it came from. Written from your own transcript store by your install's configured model, paced so a long chat stays current without a model call per message, and rebuildable on demand. Every summary carries a turn-health verdict, so a chat that stopped mid-way says so on its hover card.
+author: djmango
+manifest_version: 2
+api_version: 1
+kind: standalone
+license: MIT
+requires_hermes: ">=0.22"
+tags: [desktop, summary, chat, panes]
+capabilities: []
+provides_tools: []
+provides_hooks: []
+requires_env: []
