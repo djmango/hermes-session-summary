@@ -1,5 +1,7 @@
 # Session Summary
 
+> **Archived on 2 December 2026.** This plugin is now maintained in a private repository, and this copy no longer changes.
+
 A summary of the chat you are in, in a pane beside the file tree, plus a card when
 you hover a session in the sidebar.
 
